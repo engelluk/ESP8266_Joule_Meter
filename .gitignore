@@ -1,0 +1,11 @@
+# Python virtual environment
+venv/
+
+# Arduino build artifacts
+build/
+*.bin
+*.elf
+
+# OS
+.DS_Store
+Thumbs.db
