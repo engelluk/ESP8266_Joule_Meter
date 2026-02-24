@@ -25,7 +25,9 @@ static const char DASHBOARD_HTML[] PROGMEM = R"rawhtml(<!DOCTYPE html>
   .label{font-size:.75em;color:#888;text-transform:uppercase;letter-spacing:.05em;}
   .value{font-size:1.8em;font-weight:bold;color:#e94560;margin:6px 0 2px;}
   .unit{font-size:.8em;color:#aaa;}
-  .graph-card{background:#16213e;border-radius:8px;padding:16px;margin-top:12px;}
+  .graphs{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px;}
+  @media(max-width:750px){.graphs{grid-template-columns:1fr;}}
+  .graph-card{background:#16213e;border-radius:8px;padding:16px;}
   .graph-card .label{display:block;margin-bottom:10px;}
   canvas{display:block;width:100%;}
   .btn{display:block;margin:24px auto 0;padding:10px 32px;background:#e94560;
@@ -46,73 +48,95 @@ static const char DASHBOARD_HTML[] PROGMEM = R"rawhtml(<!DOCTYPE html>
   <div class="card"><div class="label">Charge</div><div class="value" id="mah">--</div><div class="unit">mAh</div></div>
   <div class="card"><div class="label">Uptime</div><div class="value" id="up">--</div><div class="unit">s</div></div>
 </div>
-<div class="graph-card">
-  <span class="label">Power over Time (last 4 min)</span>
-  <canvas id="graph" height="160"></canvas>
+<div class="graphs">
+  <div class="graph-card">
+    <span class="label">Power (last 4 min)</span>
+    <canvas id="gp" height="140"></canvas>
+  </div>
+  <div class="graph-card">
+    <span class="label">Current (last 4 min)</span>
+    <canvas id="gc" height="140"></canvas>
+  </div>
+  <div class="graph-card">
+    <span class="label">Voltage (last 4 min)</span>
+    <canvas id="gv" height="140"></canvas>
+  </div>
 </div>
 <button class="btn" onclick="resetCounters()">Reset Counters</button>
 <div id="status">connecting...</div>
 <script>
-var MAX=120, ph=[];
+var MAX=120, ph=[], ch=[], vh=[];
 
-function drawGraph(){
-  var cv=document.getElementById('graph');
-  cv.width=cv.offsetWidth||600;
+// Generic graph: zeroBase=true pins Y axis at 0 (power, current)
+//                zeroBase=false zooms to data range (voltage)
+function drawGraph(id, data, lc, fc, fmt, zeroBase){
+  var cv=document.getElementById(id);
+  cv.width=cv.offsetWidth||400;
   var ctx=cv.getContext('2d'), W=cv.width, H=cv.height;
-  var pl=58,pr=12,pt=12,pb=26, gW=W-pl-pr, gH=H-pt-pb;
+  var pl=54,pr=10,pt=10,pb=24, gW=W-pl-pr, gH=H-pt-pb;
   ctx.clearRect(0,0,W,H);
   ctx.font='11px sans-serif';
-  if(ph.length<2){
+  if(data.length<2){
     ctx.fillStyle='#888';ctx.textAlign='center';
-    ctx.fillText('Collecting data...',W/2,H/2);return;
+    ctx.fillText('Collecting...',W/2,H/2);return;
   }
-  var n=ph.length;
-  var raw=Math.max.apply(null,ph);
-  var yMax=raw<0.0001?0.1:raw*1.2;
+  var n=data.length;
+  var hi=Math.max.apply(null,data), lo=Math.min.apply(null,data);
+  var pad=(hi-lo)*0.15+0.0001;
+  var yMin=zeroBase?0:lo-pad, yMax=zeroBase?(hi<0.0001?0.1:hi*1.2):hi+pad;
+  var yRange=yMax-yMin;
 
-  // Horizontal grid lines + Y labels
+  // Grid + Y labels
   for(var i=0;i<=4;i++){
-    var y=pt+gH-(i/4)*gH, val=(i/4)*yMax;
+    var y=pt+gH-(i/4)*gH, val=yMin+(i/4)*yRange;
     ctx.strokeStyle='#2a2a4a';ctx.lineWidth=1;
     ctx.beginPath();ctx.moveTo(pl,y);ctx.lineTo(pl+gW,y);ctx.stroke();
     ctx.fillStyle='#666';ctx.textAlign='right';
-    var lbl=val>=1?val.toFixed(2)+'W':val>=0.001?(val*1000).toFixed(1)+'mW':(val*1000).toFixed(2)+'mW';
-    ctx.fillText(lbl,pl-4,y+4);
+    ctx.fillText(fmt(val),pl-4,y+4);
   }
 
-  // X axis labels (time, oldest left → newest right)
+  // X labels
   var ts=(n-1)*2;
   ctx.fillStyle='#666';ctx.textAlign='center';
   for(var i=0;i<=4;i++){
-    var x=pl+(i/4)*gW;
-    var s=Math.round((1-i/4)*ts);
+    var x=pl+(i/4)*gW, s=Math.round((1-i/4)*ts);
     ctx.fillText(s>0?'-'+s+'s':'now',x,H-4);
   }
 
-  // Build pixel coords
+  // Pixel coords
   var xs=[],ys=[];
   for(var i=0;i<n;i++){
     xs.push(pl+(n>1?i/(n-1):0)*gW);
-    ys.push(pt+gH-(ph[i]/yMax)*gH);
+    ys.push(pt+gH-((data[i]-yMin)/yRange)*gH);
   }
 
-  // Filled area under the line
+  // Fill
   ctx.beginPath();
   ctx.moveTo(xs[0],ys[0]);
   for(var i=1;i<n;i++)ctx.lineTo(xs[i],ys[i]);
   ctx.lineTo(xs[n-1],pt+gH);ctx.lineTo(xs[0],pt+gH);ctx.closePath();
-  ctx.fillStyle='rgba(233,69,96,0.12)';ctx.fill();
+  ctx.fillStyle=fc;ctx.fill();
 
   // Line
   ctx.beginPath();
   ctx.moveTo(xs[0],ys[0]);
   for(var i=1;i<n;i++)ctx.lineTo(xs[i],ys[i]);
-  ctx.strokeStyle='#e94560';ctx.lineWidth=2;ctx.lineJoin='round';ctx.stroke();
+  ctx.strokeStyle=lc;ctx.lineWidth=2;ctx.lineJoin='round';ctx.stroke();
 
-  // Axis borders
+  // Axes
   ctx.beginPath();
   ctx.moveTo(pl,pt);ctx.lineTo(pl,pt+gH);ctx.lineTo(pl+gW,pt+gH);
   ctx.strokeStyle='#444';ctx.lineWidth=1;ctx.stroke();
+}
+
+function fmtP(v){return v>=1?v.toFixed(2)+'W':v>=0.001?(v*1000).toFixed(1)+'mW':(v*1000).toFixed(2)+'mW';}
+function fmtI(v){return v>=1?v.toFixed(2)+'A':(v*1000).toFixed(1)+'mA';}
+function fmtV(v){return v.toFixed(3)+'V';}
+
+function drawAll(){
+  drawGraph('gp',ph,'#e94560','rgba(233,69,96,0.12)',fmtP,true);
+  drawGraph('gc',ch,'#4ea8de','rgba(78,168,222,0.12)',fmtI,true);
+  drawGraph('gv',vh,'#56cfb2','rgba(86,207,178,0.12)',fmtV,false);
 }
 
 function update(){
@@ -125,14 +149,16 @@ function update(){
     document.getElementById('mah').textContent = d.mah.toFixed(2);
     document.getElementById('up').textContent  = d.uptime;
     ph.push(d.p); if(ph.length>MAX)ph.shift();
-    drawGraph();
-    document.getElementById('status').textContent = 'last update: '+new Date().toLocaleTimeString();
+    ch.push(d.i); if(ch.length>MAX)ch.shift();
+    vh.push(d.v); if(vh.length>MAX)vh.shift();
+    drawAll();
+    document.getElementById('status').textContent='last update: '+new Date().toLocaleTimeString();
   }).catch(()=>{document.getElementById('status').textContent='connection error';});
 }
 function resetCounters(){
   fetch('/reset',{method:'POST'}).then(()=>update());
 }
-window.addEventListener('resize',drawGraph);
+window.addEventListener('resize',drawAll);
 update();
 setInterval(update,2000);
 </script>

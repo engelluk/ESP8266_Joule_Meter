@@ -47,7 +47,7 @@ void setup() {
 }
 
 void loop() {
-  ina219.update(millis());
+  ina219.update();
   webServer.handleClient();
   yield();
 }
