@@ -25,11 +25,13 @@ static const char DASHBOARD_HTML[] PROGMEM = R"rawhtml(<!DOCTYPE html>
   .label{font-size:.75em;color:#888;text-transform:uppercase;letter-spacing:.05em;}
   .value{font-size:1.8em;font-weight:bold;color:#e94560;margin:6px 0 2px;}
   .unit{font-size:.8em;color:#aaa;}
-  .graphs{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px;}
-  @media(max-width:750px){.graphs{grid-template-columns:1fr;}}
+  .graphs{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-top:12px;}
+  @media(max-width:600px){.graphs{grid-template-columns:1fr;}}
   .graph-card{background:#16213e;border-radius:8px;padding:16px;}
   .graph-card .label{display:block;margin-bottom:10px;}
   canvas{display:block;width:100%;}
+  .minmax{display:flex;justify-content:space-between;font-size:.75em;color:#888;margin-top:6px;}
+  .minmax b{color:#ccc;}
   .btn{display:block;margin:24px auto 0;padding:10px 32px;background:#e94560;
        color:#fff;border:none;border-radius:6px;font-size:1em;cursor:pointer;}
   .btn:hover{background:#c73652;}
@@ -50,28 +52,30 @@ static const char DASHBOARD_HTML[] PROGMEM = R"rawhtml(<!DOCTYPE html>
 </div>
 <div class="graphs">
   <div class="graph-card">
-    <span class="label">Power (last 4 min)</span>
-    <canvas id="gp" height="140"></canvas>
-  </div>
-  <div class="graph-card">
     <span class="label">Current (last 4 min)</span>
-    <canvas id="gc" height="140"></canvas>
+    <canvas id="gc" height="160"></canvas>
+    <div class="minmax">
+      <span>Min: <b id="imin">--</b> mA</span>
+      <span>Max: <b id="imax">--</b> mA</span>
+    </div>
   </div>
   <div class="graph-card">
     <span class="label">Voltage (last 4 min)</span>
-    <canvas id="gv" height="140"></canvas>
+    <canvas id="gv" height="160"></canvas>
+    <div class="minmax">
+      <span>Min: <b id="vmin">--</b> V</span>
+      <span>Max: <b id="vmax">--</b> V</span>
+    </div>
   </div>
 </div>
 <button class="btn" onclick="resetCounters()">Reset Counters</button>
 <div id="status">connecting...</div>
 <script>
-var MAX=120, ph=[], ch=[], vh=[];
+var MAX=120, ch=[], vh=[];
 
-// Generic graph: zeroBase=true pins Y axis at 0 (power, current)
-//                zeroBase=false zooms to data range (voltage)
 function drawGraph(id, data, lc, fc, fmt, zeroBase){
   var cv=document.getElementById(id);
-  cv.width=cv.offsetWidth||400;
+  cv.width=cv.offsetWidth||600;
   var ctx=cv.getContext('2d'), W=cv.width, H=cv.height;
   var pl=54,pr=10,pt=10,pb=24, gW=W-pl-pr, gH=H-pt-pb;
   ctx.clearRect(0,0,W,H);
@@ -86,7 +90,6 @@ function drawGraph(id, data, lc, fc, fmt, zeroBase){
   var yMin=zeroBase?0:lo-pad, yMax=zeroBase?(hi<0.0001?0.1:hi*1.2):hi+pad;
   var yRange=yMax-yMin;
 
-  // Grid + Y labels
   for(var i=0;i<=4;i++){
     var y=pt+gH-(i/4)*gH, val=yMin+(i/4)*yRange;
     ctx.strokeStyle='#2a2a4a';ctx.lineWidth=1;
@@ -95,7 +98,6 @@ function drawGraph(id, data, lc, fc, fmt, zeroBase){
     ctx.fillText(fmt(val),pl-4,y+4);
   }
 
-  // X labels
   var ts=(n-1)*2;
   ctx.fillStyle='#666';ctx.textAlign='center';
   for(var i=0;i<=4;i++){
@@ -103,38 +105,32 @@ function drawGraph(id, data, lc, fc, fmt, zeroBase){
     ctx.fillText(s>0?'-'+s+'s':'now',x,H-4);
   }
 
-  // Pixel coords
   var xs=[],ys=[];
   for(var i=0;i<n;i++){
     xs.push(pl+(n>1?i/(n-1):0)*gW);
     ys.push(pt+gH-((data[i]-yMin)/yRange)*gH);
   }
 
-  // Fill
   ctx.beginPath();
   ctx.moveTo(xs[0],ys[0]);
   for(var i=1;i<n;i++)ctx.lineTo(xs[i],ys[i]);
   ctx.lineTo(xs[n-1],pt+gH);ctx.lineTo(xs[0],pt+gH);ctx.closePath();
   ctx.fillStyle=fc;ctx.fill();
 
-  // Line
   ctx.beginPath();
   ctx.moveTo(xs[0],ys[0]);
   for(var i=1;i<n;i++)ctx.lineTo(xs[i],ys[i]);
   ctx.strokeStyle=lc;ctx.lineWidth=2;ctx.lineJoin='round';ctx.stroke();
 
-  // Axes
   ctx.beginPath();
   ctx.moveTo(pl,pt);ctx.lineTo(pl,pt+gH);ctx.lineTo(pl+gW,pt+gH);
   ctx.strokeStyle='#444';ctx.lineWidth=1;ctx.stroke();
 }
 
-function fmtP(v){return v>=1?v.toFixed(2)+'W':v>=0.001?(v*1000).toFixed(1)+'mW':(v*1000).toFixed(2)+'mW';}
 function fmtI(v){return v>=1?v.toFixed(2)+'A':(v*1000).toFixed(1)+'mA';}
 function fmtV(v){return v.toFixed(3)+'V';}
 
 function drawAll(){
-  drawGraph('gp',ph,'#e94560','rgba(233,69,96,0.12)',fmtP,true);
   drawGraph('gc',ch,'#4ea8de','rgba(78,168,222,0.12)',fmtI,true);
   drawGraph('gv',vh,'#56cfb2','rgba(86,207,178,0.12)',fmtV,false);
 }
@@ -148,7 +144,10 @@ function update(){
     document.getElementById('wh').textContent  = d.wh.toFixed(4);
     document.getElementById('mah').textContent = d.mah.toFixed(2);
     document.getElementById('up').textContent  = d.uptime;
-    ph.push(d.p); if(ph.length>MAX)ph.shift();
+    document.getElementById('imin').textContent = (d.imin*1000).toFixed(1);
+    document.getElementById('imax').textContent = (d.imax*1000).toFixed(1);
+    document.getElementById('vmin').textContent = d.vmin.toFixed(3);
+    document.getElementById('vmax').textContent = d.vmax.toFixed(3);
     ch.push(d.i); if(ch.length>MAX)ch.shift();
     vh.push(d.v); if(vh.length>MAX)vh.shift();
     drawAll();
@@ -194,16 +193,22 @@ private:
   }
 
   void handleData() {
-    char buf[128];
+    char buf[192];
     snprintf(buf, sizeof(buf),
-      "{\"v\":%.3f,\"i\":%.4f,\"p\":%.4f,\"j\":%.2f,\"wh\":%.5f,\"mah\":%.3f,\"uptime\":%lu}",
+      "{\"v\":%.3f,\"i\":%.4f,\"p\":%.4f,\"j\":%.2f,\"wh\":%.5f,\"mah\":%.3f,\"uptime\":%lu"
+      ",\"vmin\":%.3f,\"vmax\":%.3f,\"imin\":%.4f,\"imax\":%.4f}",
       _reader->getVoltage(),
       _reader->getCurrent(),
       _reader->getPower(),
       _reader->getJoules(),
       _reader->getWh(),
       _reader->getMah(),
-      _reader->getUptime());
+      _reader->getUptime(),
+      _reader->getVoltageMin(),
+      _reader->getVoltageMax(),
+      _reader->getCurrentMin(),
+      _reader->getCurrentMax());
+    _reader->resetMinMax();  // start fresh window for next poll
     _server.send(200, "application/json", buf);
   }
 
